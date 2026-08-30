@@ -44,9 +44,48 @@ _A VS Code extension to help C++ developers inspect their Application Binary Int
     choco install llvm
     ```
 
+## Compile Flags Discovery
+
+ABI Lens compiles each file syntax-only to dump its record layouts, so it needs
+the right include paths and defines. It discovers these the same way `clangd`
+does, so if your project already works with `clangd` it should work here with no
+configuration.
+
+For a given source file, flags are resolved in this order:
+
+1. **Explicit `compile_commands.json` override** — if `abiLens.compileCommandsPath`
+   is set and contains an entry for the file, it is used.
+2. **CMake export** — while walking up from the file, if a `CMakeLists.txt` is
+   found that enables `CMAKE_EXPORT_COMPILE_COMMANDS`, the generated
+   `compile_commands.json` is used (looked up in the source directory, the CMake
+   project directory, and its `build/` subdirectory).
+3. **Automatic discovery** — walk up from the file's directory. At each level,
+   look for `compile_commands.json` (in that directory and its `build/`
+   subdirectory), then for `compile_flags.txt`. The first match wins.
+4. **Explicit `compile_flags.txt` override** — if discovery finds nothing and
+   `abiLens.compileFlagsPath` is set, it is used.
+5. **Fallback flags** — if all of the above fail, `abiLens.fallbackFlags`
+   (default `-std=c++17`) are used.
+
+To generate a `compile_commands.json` with CMake:
+
+```bash
+cmake -S . -B build -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+```
+
+The resolved flag source and working directory are printed in the **ABI Lens**
+output channel when you run **Show File ABI**, which is handy for debugging.
+
 ## Extension Settings
 
-This extension contributes no customizable settings.
+This extension contributes the following settings:
+
+| Setting | Type | Default | Description |
+| --- | --- | --- | --- |
+| `abiLens.compileCommandsPath` | string | `""` | Explicit path to a `compile_commands.json` file, or the directory containing it. Overrides automatic discovery. Relative paths resolve against the workspace folder. |
+| `abiLens.compileFlagsPath` | string | `""` | Explicit path to a `compile_flags.txt` file, or the directory containing it. Used only when no compilation database applies to the file. Relative paths resolve against the workspace folder. |
+| `abiLens.compilerPath` | string | `"clang++"` | Path to the `clang++` executable used to dump record layouts. |
+| `abiLens.fallbackFlags` | array | `["-std=c++17"]` | Flags used when no compilation database or `compile_flags.txt` can be resolved. |
 
 ## Known Issues
 

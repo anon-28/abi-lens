@@ -1,8 +1,9 @@
 // src/extension.ts
 
 import * as vscode from 'vscode';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import * as path from 'path';
+import { resolveCompileFlags, ResolvedFlags } from './compileFlags';
 
 /**
  * Represents one record‐layout dump block.
@@ -11,6 +12,9 @@ interface RecordLayout {
   name: string;
   lines: string[];
 }
+
+/** Flags that make clang dump record layouts without emitting any output file. */
+const DUMP_FLAGS = ['-Xclang', '-fdump-record-layouts', '-fsyntax-only'];
 
 export function activate(context: vscode.ExtensionContext) {
   const abiOutput = vscode.window.createOutputChannel('ABI Lens');
@@ -32,11 +36,10 @@ export function activate(context: vscode.ExtensionContext) {
         }
 
         const file = document.fileName;
-        const cwd = path.dirname(file);
-        const cmd = `clang++ -std=c++17 -Xclang -fdump-record-layouts -fsyntax-only "${file}"`;
+        const invocation = buildClangInvocation(file);
 
         return new Promise<vscode.Hover | undefined>(resolve => {
-          exec(cmd, { cwd, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
+          runClang(invocation, (err, stdout) => {
             if (err) {
               console.error('ABI Lens error:', err);
               return resolve(undefined);
@@ -73,14 +76,15 @@ export function activate(context: vscode.ExtensionContext) {
     }
 
     const doc = editor.document;
-    const cwd = path.dirname(doc.fileName);
-    const cmd = `clang++ -std=c++17 -Xclang -fdump-record-layouts -fsyntax-only "${doc.fileName}"`;
+    const invocation = buildClangInvocation(doc.fileName);
 
     abiOutput.clear();
     abiOutput.show(true);
-    abiOutput.appendLine(`Running: ${cmd}\n`);
+    abiOutput.appendLine(`Compile flags source: ${invocation.flagsSource}`);
+    abiOutput.appendLine(`Working directory: ${invocation.cwd}`);
+    abiOutput.appendLine(`Running: ${displayCommand(invocation)}\n`);
 
-    exec(cmd, { cwd, maxBuffer: 20 * 1024 * 1024 }, (err, stdout, stderr) => {
+    runClang(invocation, (err, stdout) => {
       if (err) {
         abiOutput.appendLine(`Error: ${err.message}`);
         return;
@@ -103,6 +107,79 @@ export function activate(context: vscode.ExtensionContext) {
 }
 
 export function deactivate() {}
+
+/** A fully-resolved clang invocation ready to be executed. */
+interface ClangInvocation {
+  compiler: string;
+  args: string[];
+  cwd: string;
+  flagsSource: string;
+}
+
+/**
+ * Build the clang invocation for a file by resolving its compile flags
+ * (clangd-style discovery + configured overrides) and appending the
+ * record-layout dump flags.
+ */
+function buildClangInvocation(file: string): ClangInvocation {
+  const config = vscode.workspace.getConfiguration('abiLens');
+  const compiler = config.get<string>('compilerPath') || 'clang++';
+  const fallbackFlags = config.get<string[]>('fallbackFlags') || ['-std=c++17'];
+  const compileCommandsPath = config.get<string>('compileCommandsPath') || '';
+  const compileFlagsPath = config.get<string>('compileFlagsPath') || '';
+
+  const workspaceFolder = vscode.workspace.getWorkspaceFolder(vscode.Uri.file(file));
+  const workspaceDir = workspaceFolder?.uri.fsPath;
+
+  let resolved: ResolvedFlags | undefined;
+  try {
+    resolved = resolveCompileFlags(file, workspaceDir, {
+      compileCommandsPath,
+      compileFlagsPath,
+    });
+  } catch (e) {
+    console.error('ABI Lens: failed to resolve compile flags:', e);
+    resolved = undefined;
+  }
+
+  const baseFlags = resolved ? resolved.flags : fallbackFlags;
+  const cwd = resolved ? resolved.directory : path.dirname(file);
+  const flagsSource = resolved
+    ? resolved.source
+    : `fallback flags (${fallbackFlags.join(' ') || 'none'})`;
+
+  // Combine resolved flags with the dump flags and the input file. execFile is
+  // used (not a shell), so no manual quoting is required and no injection risk.
+  const args = [...baseFlags, ...DUMP_FLAGS, file];
+
+  return { compiler, args, cwd, flagsSource };
+}
+
+/** Run clang via execFile (no shell) and hand back stdout. */
+function runClang(
+  invocation: ClangInvocation,
+  callback: (err: Error | null, stdout: string) => void
+): void {
+  execFile(
+    invocation.compiler,
+    invocation.args,
+    { cwd: invocation.cwd, maxBuffer: 20 * 1024 * 1024 },
+    (err, stdout) => {
+      // clang exits non-zero on diagnostics, but still emits layouts on stdout.
+      // Only treat it as an error if we got no usable output.
+      if (err && (!stdout || stdout.trim() === '')) {
+        return callback(err, stdout || '');
+      }
+      callback(null, stdout || '');
+    }
+  );
+}
+
+/** Render the invocation as a readable command line for logging only. */
+function displayCommand(invocation: ClangInvocation): string {
+  const quote = (s: string) => (/\s/.test(s) ? `"${s}"` : s);
+  return [invocation.compiler, ...invocation.args].map(quote).join(' ');
+}
 
 /**
  * Parses Clang -fdump-record-layouts output and returns one RecordLayout per type.
@@ -158,4 +235,3 @@ function parseAllRecordLayouts(output: string): RecordLayout[] {
 
   return records;
 }
-
