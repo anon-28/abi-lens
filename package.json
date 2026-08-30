@@ -8,11 +8,6 @@
   "engines": {
     "vscode": "^1.101.0"
   },
-  "files": [
-    "images/**",
-    "README.md",
-    "package.json"
-  ],
   "keywords": [
     "cpp",
     "compile",
@@ -39,7 +34,37 @@
         "command": "abi-lens.showFileAbi",
         "title": "ABI Lens: Show File ABI"
       }
-    ]
+    ],
+    "configuration": {
+      "title": "ABI Lens",
+      "properties": {
+        "abiLens.compileCommandsPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Explicit path to a `compile_commands.json` file (or the directory containing it). When set, this overrides automatic clangd-style discovery. Relative paths are resolved against the workspace folder."
+        },
+        "abiLens.compileFlagsPath": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Explicit path to a `compile_flags.txt` file (or the directory containing it). Used only when `#abiLens.compileCommandsPath#` is not set or does not contain an entry for the file. Relative paths are resolved against the workspace folder."
+        },
+        "abiLens.compilerPath": {
+          "type": "string",
+          "default": "clang++",
+          "markdownDescription": "Path to the `clang++` executable used to dump record layouts."
+        },
+        "abiLens.fallbackFlags": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [
+            "-std=c++17"
+          ],
+          "markdownDescription": "Compiler flags used when no compilation database or `compile_flags.txt` can be resolved for a file."
+        }
+      }
+    }
   },
   "scripts": {
     "vscode:prepublish": "npm run compile",
